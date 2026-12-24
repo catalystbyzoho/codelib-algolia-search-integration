@@ -5,13 +5,14 @@
 	"author": "support@zohocatalyst.com",
 	"dependencies": {
 		"algoliasearch": "^4.14.3",
-		"express": "^4.18.2",
-		"zcatalyst-sdk-node": "^2.3.0"
+		"express": "^5.3.0",
+		"zcatalyst-sdk-node": "^3.4.0"
 	},
 	"scripts": {
 		"lint": "eslint --fix ."
 	},
 	"devDependencies": {
+		"@types/express": "^5.0.6",
 		"eslint": "^8.36.0",
 		"eslint-config-standard": "^17.0.0",
 		"eslint-plugin-import": "^2.27.5",

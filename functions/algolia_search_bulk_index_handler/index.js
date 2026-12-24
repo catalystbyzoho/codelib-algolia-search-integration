@@ -1,52 +1,86 @@
-const AlgoliaSearch = require('algoliasearch')
-const CatalystSDK = require('zcatalyst-sdk-node')
+const algoliasearch = require('algoliasearch').default
+const catalyst = require('zcatalyst-sdk-node')
 
-const AppConstants = require('./constants.js')
+const env = require('./env')
 
-module.exports = async (event, context) => {
-  try {
-    const data = event.data
+const MAX_RECORDS = 300
+const BULK_IMPORT_LOCK_KEY_PREFIX = 'Algolia_'
+const ALGOLIA_SEGMENT_NAME = 'Algolia'
+const LOCK_EXPIRY_HOURS = 1
 
-    const catalyst = CatalystSDK.initialize(context)
-    const zcql = catalyst.zcql()
+const algoliaClient = algoliasearch(env.algoliaAppId, env.algoliaApiKey)
 
-    const segment = await catalyst
-      .cache()
-      .getSegmentDetails(AppConstants.CatalystComponents.Segment.Algolia)
+/**
+ * @typedef {ReturnType<typeof catalyst.initialize>} CatalystApp
+ * @typedef {import('zcatalyst-sdk-node/lib/cache/segment').Segment} Segment
+ */
 
-    const algoliaAppId = process.env[AppConstants.Env.AlgoliaAppId]
-    const algoliaApiKey = process.env[AppConstants.Env.AlgoliaApiKey]
-    const algoliaInstance = AlgoliaSearch(algoliaAppId, algoliaApiKey)
+/**
+ * Validates the job params and checks that the table is not already being indexed.
+ * @param {{ segment: Segment, lockKey: string, tableName: string | undefined }} bulkIndex
+ * @returns {Promise<void>}
+ */
+const preCheck = async ({ segment, lockKey, tableName }) => {
+  if (!/^[A-Za-z0-9_]+$/.test(tableName ?? '')) {
+    throw new Error(`Invalid 'tableName' job param ::: ${tableName}`)
+  }
 
-    const { tableName, totalRecords } = JSON.parse(data.cache_value)
+  if (await segment.getValue(lockKey)) {
+    throw new Error(`The table '${tableName}' is currently being indexed in algolia.`)
+  }
+}
 
-    const index = algoliaInstance.initIndex(tableName)
+/**
+ * Pages by ROWID instead of by offset, so rows deleted during the run cannot shift other rows out of a page.
+ * @param {{ catalystApp: CatalystApp, tableName: string }} bulkIndex
+ * @returns {Promise<void>}
+ */
+const indexTable = async ({ catalystApp, tableName }) => {
+  const zcql = catalystApp.zcql()
+  const index = algoliaClient.initIndex(tableName)
+  let lastRowId = ''
+  let indexedRecords = 0
+  let pageSize = 0
 
-    const totalPages = Math.ceil(
-      parseInt(totalRecords) / AppConstants.MaxRecords
-    )
+  do {
+    const whereCondition = lastRowId ? `WHERE ROWID > ${lastRowId} ` : ''
+    const rows = await zcql.executeZCQLQuery(`SELECT * FROM ${tableName} ${whereCondition}ORDER BY ROWID LIMIT ${MAX_RECORDS}`)
+    const algoliaRecords = rows.map((row) => ({ ...row[tableName], objectID: row[tableName].ROWID }))
 
-    for (let page = 1; page <= totalPages; page++) {
-      const start = (page - 1) * AppConstants.MaxRecords + 1
-
-      const records = await zcql
-        .executeZCQLQuery(`SELECT * FROM ${tableName} LIMIT ${start},${AppConstants.MaxRecords}`)
-        .then((records) =>
-          records.map((record) => {
-            const { ROWID, ...others } = record[tableName]
-
-            return {
-              ROWID,
-              ...others,
-              objectID: ROWID
-            }
-          })
-        )
-
-      await index.saveObjects(records)
+    if (algoliaRecords.length) {
+      await index.saveObjects(algoliaRecords)
+      lastRowId = String(algoliaRecords[algoliaRecords.length - 1].objectID)
     }
-    await segment.delete(data.cache_name)
-    console.log('Records has been inserted in Algolia. Total records inserted ::: ', totalRecords)
+
+    indexedRecords += algoliaRecords.length
+    pageSize = algoliaRecords.length
+  } while (pageSize === MAX_RECORDS)
+
+  console.log('Records has been inserted in Algolia. Total records inserted ::: ', indexedRecords)
+}
+
+/**
+ * @param {import('./types/job').JobRequest} jobRequest
+ * @param {import('./types/job').Context} context
+ * @returns {Promise<void>}
+ */
+module.exports = async (jobRequest, context) => {
+  try {
+    const { tableName } = jobRequest.getAllJobParams()
+    const lockKey = BULK_IMPORT_LOCK_KEY_PREFIX + tableName
+
+    const catalystApp = catalyst.initialize(context, { scope: 'admin' })
+    const segment = await catalystApp.cache().getSegmentDetails(ALGOLIA_SEGMENT_NAME)
+
+    await preCheck({ segment, lockKey, tableName })
+    await segment.put(lockKey, tableName, LOCK_EXPIRY_HOURS)
+
+    try {
+      await indexTable({ catalystApp, tableName })
+    } finally {
+      await segment.delete(lockKey)
+    }
+
     context.closeWithSuccess()
   } catch (err) {
     console.log('Error :::', err?.message || err)

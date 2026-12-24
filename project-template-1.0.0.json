@@ -8,7 +8,7 @@
 				"type": "function",
 				"name": "algolia_search_bulk_index_handler",
 				"properties": {
-					"stack": "node16",
+					"stack": "node24",
 					"code": {
 						"path": "functions/algolia_search_bulk_index_handler.zip"
 					},
@@ -22,7 +22,7 @@
 						},
 						"memory": 256
 					},
-					"type": "event",
+					"type": "job",
 					"name": "algolia_search_bulk_index_handler"
 				},
 				"dependsOn": []
@@ -31,7 +31,7 @@
 				"type": "function",
 				"name": "algolia_search_record_handler",
 				"properties": {
-					"stack": "node16",
+					"stack": "node24",
 					"code": {
 						"path": "functions/algolia_search_record_handler.zip"
 					},
@@ -54,7 +54,7 @@
 				"type": "function",
 				"name": "algolia_search_integration",
 				"properties": {
-					"stack": "node16",
+					"stack": "node24",
 					"code": {
 						"path": "functions/algolia_search_integration.zip"
 					},
@@ -76,32 +76,21 @@
 			}
 		],
 
-		"EventListeners": [
+		"SchedulingJobpool": [
 			{
-				"type": "rules",
-				"name": "AlgoliaSearchBulkIndexHandler",
+				"type": "SchedulingJobpool",
+				"name": "AlgoliaBulkIndex",
 				"properties": {
-					"listener_name": "Default",
-					"rule_name": "AlgoliaSearchBulkIndexHandler",
-					"description": "",
-					"source_type": "Cache",
-					"source": [
-						{
-							"entity_identifier": "Algolia"
-						}
-					],
-					"target": [
-						{
-							"entity_identifier": "algolia_search_bulk_index_handler",
-							"target_type": "Function"
-						}
-					],
-					"action": ["Put"],
-					"status": true
+					"name": "AlgoliaBulkIndex",
+					"type": "Function",
+					"capacity": {
+						"memory": 256
+					}
 				},
-				"dependsOn": ["Functions.function.algolia_search_bulk_index_handler"]
+				"dependsOn": []
 			}
 		],
+
 		"Cache": [
 			{
 				"type": "segment",

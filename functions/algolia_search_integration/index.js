@@ -1,165 +1,131 @@
-const Express = require('express')
-const AlgoliaSearch = require('algoliasearch')
-const CatalystSDK = require('zcatalyst-sdk-node')
+const express = require('express')
+const algoliasearch = require('algoliasearch').default
+const catalyst = require('zcatalyst-sdk-node')
 
-const AppConstants = require('./constants')
-const { AuthService } = require('./services')
-const { AppError, ErrorHandler } = require('./utils')
+const env = require('./env')
+const AppError = require('./error')
+const { authenticate, handleError } = require('./middleware')
+const { TABLE_NAME_PATTERN, ROWID_PATTERN, SEARCH_QUERY_PATTERN, validateFields } = require('./request')
 
-const app = Express()
-app.use(Express.json())
+const BULK_IMPORT_LOCK_KEY_PREFIX = 'Algolia_'
+const ALGOLIA_SEGMENT_NAME = 'Algolia'
+const BULK_INDEX_HANDLER_FUNCTION = 'algolia_search_bulk_index_handler'
+const BULK_INDEX_JOB_POOL = 'AlgoliaBulkIndex'
+const BULK_INDEX_JOB_NAME = 'algolia_bulk_index'
 
-app.use((req, res, next) => {
+const algoliaClient = algoliasearch(env.algoliaAppId, env.algoliaApiKey)
+
+/**
+ * @typedef {ReturnType<typeof catalyst.initialize>} CatalystApp
+ */
+
+/**
+ * @param {string} tableName
+ * @param {string} query
+ * @returns {Promise<import('@algolia/client-search').SearchResponse<unknown>>}
+ */
+const searchTable = async (tableName, query) => {
   try {
-    if (
-      !AuthService.getInstance().isValidRequest(
-        req.get(AppConstants.Headers.CodelibSecretKey)
-      )
-    ) {
-      throw new AppError(
-        401,
-        "You don't have permission to perform this operation. Kindly contact your administrator for more details."
-      )
+    return await algoliaClient.initIndex(tableName).search(query)
+  } catch (err) {
+    if (err?.name === 'ApiError' && err.status === 404) {
+      throw new AppError(404, 'The given table has not been indexed in algolia yet.')
     }
 
-    next()
-  } catch (err) {
-    const { statusCode, ...others } = ErrorHandler.getInstance().processError(err)
-
-    res.status(statusCode).send(others)
+    throw err
   }
-})
+}
+
+/**
+ * @param {{ catalystApp: CatalystApp, tableName: string, ROWID: string }} row
+ * @returns {Promise<Record<string, unknown>>}
+ */
+const findAlgoliaRecord = async ({ catalystApp, tableName, ROWID }) => {
+  const rows = await catalystApp.zcql().executeZCQLQuery(`SELECT * FROM ${tableName} WHERE ROWID = '${ROWID}'`)
+
+  if (!rows.length) {
+    throw new AppError(400, "No record found for the given 'ROWID'.")
+  }
+
+  const row = rows[0][tableName]
+
+  return { ...row, objectID: row.ROWID }
+}
+
+/**
+ * @param {CatalystApp} catalystApp
+ * @param {string} tableName
+ * @returns {Promise<void>}
+ */
+const ensureTableNotIndexing = async (catalystApp, tableName) => {
+  const segment = await catalystApp.cache().getSegmentDetails(ALGOLIA_SEGMENT_NAME)
+
+  if (await segment.getValue(BULK_IMPORT_LOCK_KEY_PREFIX + tableName)) {
+    throw new AppError(400, 'The given table is currently being indexed in algolia.')
+  }
+}
+
+const app = express()
+app.use(express.json())
+
+app.use(authenticate)
 
 app.get('/search', async (req, res) => {
-  try {
-    const query = req.query.query
-    const tableName = req.query.tableName
+  const { query, tableName } = validateFields(req.query, {
+    query: SEARCH_QUERY_PATTERN,
+    tableName: TABLE_NAME_PATTERN
+  })
 
-    if (!query) {
-      throw new AppError(400, "'query' cannot be empty.")
-    } else if (!tableName) {
-      throw new AppError(400, "'tableName' cannot be empty.")
-    }
+  const searchResult = await searchTable(tableName, query)
 
-    const algoliaAppId = process.env[AppConstants.Env.AlgoliaAppId]
-    const algoliaApiKey = process.env[AppConstants.Env.AlgoliaApiKey]
-    const algoliaInstance = AlgoliaSearch(algoliaAppId, algoliaApiKey)
-
-    const index = algoliaInstance.initIndex(tableName)
-
-    const data = await index.search(query)
-
-    res.status(200).send({
-      status: 'success',
-      data
-    })
-  } catch (err) {
-    const { statusCode, ...others } = ErrorHandler.getInstance().processError(err)
-
-    res.status(statusCode).send(others)
-  }
+  res.status(200).send({
+    status: 'success',
+    data: searchResult
+  })
 })
 
 app.post('/row', async (req, res) => {
-  try {
-    const ROWID = req.body.ROWID
-    const tableName = req.body.tableName
+  const { ROWID, tableName } = validateFields(req.body, {
+    ROWID: ROWID_PATTERN,
+    tableName: TABLE_NAME_PATTERN
+  })
 
-    if (!ROWID) {
-      throw new AppError(400, "'ROWID' cannot be empty.")
-    } else if (!tableName) {
-      throw new AppError(400, "'tableName' cannot be empty.")
-    }
+  const algoliaRecord = await findAlgoliaRecord({ catalystApp: catalyst.initialize(req), tableName, ROWID })
+  await algoliaClient.initIndex(tableName).saveObject(algoliaRecord)
 
-    const algoliaAppId = process.env[AppConstants.Env.AlgoliaAppId]
-    const algoliaApiKey = process.env[AppConstants.Env.AlgoliaApiKey]
-    const algoliaInstance = AlgoliaSearch(algoliaAppId, algoliaApiKey)
-
-    const catalyst = CatalystSDK.initialize(req)
-    const zcql = catalyst.zcql()
-    const index = algoliaInstance.initIndex(tableName)
-
-    const data = await zcql
-      .executeZCQLQuery(`SELECT * FROM ${tableName} WHERE ROWID = '${ROWID}'`)
-      .then((records) => {
-        if (records.length) {
-          const { ROWID, ...others } = records[0][tableName]
-          return {
-            ROWID,
-            ...others,
-            objectID: ROWID
-          }
-        } else {
-          throw new AppError(400, "No record found for the given 'ROWID'.")
-        }
-      })
-
-    await index.saveObject(data)
-
-    res.status(200).send({
-      status: 'success',
-      data: 'The given row has been successfully added to algolia.'
-    })
-  } catch (err) {
-    const { statusCode, ...others } = ErrorHandler.getInstance().processError(err)
-
-    res.status(statusCode).send(others)
-  }
+  res.status(200).send({
+    status: 'success',
+    data: 'The given row has been successfully added to algolia.'
+  })
 })
 
 app.post('/bulkIndex', async (req, res) => {
-  try {
-    const tableName = req.body.tableName
+  const { tableName } = validateFields(req.body, { tableName: TABLE_NAME_PATTERN })
+  const catalystApp = catalyst.initialize(req)
 
-    if (!tableName) {
-      throw new AppError(400, "'tableName' cannot be empty.")
-    }
+  await ensureTableNotIndexing(catalystApp, tableName)
 
-    const catalyst = CatalystSDK.initialize(req)
-    const zcql = catalyst.zcql()
-    const segment = await catalyst
-      .cache()
-      .getSegmentDetails(AppConstants.CatalystComponents.Segment.Algolia)
+  await catalystApp.jobScheduling().job().submitJob({
+    job_name: BULK_INDEX_JOB_NAME,
+    target_type: 'Function',
+    target_name: BULK_INDEX_HANDLER_FUNCTION,
+    jobpool_name: BULK_INDEX_JOB_POOL,
+    params: { tableName }
+  })
 
-    const isTableAlreadyIndexing = await segment
-      .getValue(AppConstants.JobName + '_' + tableName)
-      .then((value) => Boolean(value))
-
-    if (isTableAlreadyIndexing) {
-      throw new AppError(
-        400,
-        'The given table is currently being indexed in algolia.'
-      )
-    }
-
-    const totalRecords = await zcql
-      .executeZCQLQuery(`SELECT COUNT(ROWID) FROM ${tableName}`)
-      .then((rows) => rows[0][tableName].ROWID)
-
-    await segment.put(
-      'Algolia_' + tableName,
-      JSON.stringify({
-        tableName,
-        totalRecords
-      })
-    )
-
-    res.status(200).send({
-      status: 'success',
-      response: 'The given table has been successfully scheduled for indexing in algolia'
-    })
-  } catch (err) {
-    const { statusCode, ...others } = ErrorHandler.getInstance().processError(err)
-
-    res.status(statusCode).send(others)
-  }
+  res.status(200).send({
+    status: 'success',
+    response: 'The given table has been successfully scheduled for indexing in algolia'
+  })
 })
 
-app.all('*', function (_req, res) {
+app.use((_req, res) => {
   res.status(404).send({
     status: 'failure',
     message: "We couldn't find the requested url."
   })
 })
+
+app.use(handleError)
 
 module.exports = app

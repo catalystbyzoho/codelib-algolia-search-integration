@@ -5,7 +5,7 @@
 	"author": "support@zohocatalyst.com",
 	"dependencies": {
 		"algoliasearch": "^4.14.3",
-		"zcatalyst-sdk-node": "latest"
+		"zcatalyst-sdk-node": "^3.4.0"
 	},
 	"scripts": {
 		"lint": "eslint --fix ."
