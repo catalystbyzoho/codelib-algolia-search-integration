@@ -1,44 +1,155 @@
 # Algolia Search Integration
 
-The Algolia Search Integration CodeLib helps you implement relevant search and discovery in your Catalyst application using Algolia's hosted APIs.
+**Give your Catalyst app fast, typo-tolerant search over its Data Store tables - with no search server to run.**
 
-**Note:** You can get more detailed information on the steps to install and configure the Algolia Search Integration CodeLib from your Catalyst console. You must navigate to the bottom of your Catalyst console where you will find the _Catalyst CodeLibs_ section. You can click on the **Algolia Search Integration** **CodeLib** tile to access the steps.
+## What it does
 
-**How does the CodeLib work?**
+```mermaid
+flowchart LR
+    app(["Your app"]) -- "saves data" --> store[("Catalyst<br/>Data Store")]
+    store -- "1. Copies everything once" --> algolia[("Algolia<br/>search index")]
+    store -- "2. Sends every change after that" --> algolia
+    search(["Search box<br/>in your app"]) -- "3. Searches" --> algolia
+```
 
-Upon installing this CodeLib, pre-defined Catalyst components specific to the CodeLib will be configured in your project. This includes three [Catalyst Serverless functions](https://docs.catalyst.zoho.com/en/serverless/help/functions/introduction/) (one [Advanced I/O](https://docs.catalyst.zoho.com/en/serverless/help/functions/advanced-io/) and two [Event](https://docs.catalyst.zoho.com/en/serverless/help/functions/event-functions/) functions) in Node.js, a rule in the [Catalyst Cloud Scale Event Listener](https://docs.catalyst.zoho.com/en/cloud-scale/help/event-listeners/introduction/) component and also a cache segment in the [Catalyst Cloud Scale Cache](https://docs.catalyst.zoho.com/en/cloud-scale/help/cache/introduction/) component.
+1. **Copy everything once.** With one request, every row of a Data Store table is copied into an Algolia index of the same name. The copy runs in the background.
+2. **Keep it current.** From then on, every row your app adds, changes or deletes is sent to Algolia within moments, so search results never go stale.
+3. **Search.** Your app sends what the user typed and gets ranked results back from Algolia in milliseconds.
 
-We have implemented Algolia's SDK package that offers support for basic indexing and searching operations in this CodeLib. Algolia implements authentication using an unique **API key**. You can fetch your auto-generated Admin API key from [this](https://www.algolia.com/account/api-keys) page. You will need to configure this Admin API key and your Algolia **[application ID](https://support.algolia.com/hc/en-us/articles/11040113398673-Where-can-I-find-my-application-ID-and-the-index-name-)** in the **catalyst-config.json** files of all three functions. The **algolia_search_integration** function will require you to configure an extra key named the **CODELIB_SECRET_KEY** which will be passed in the request header of the _cURL_ request every time you try to access any endpoints of the pre-configured functions in the CodeLib. This key allows you to access the Catalyst resources of the CodeLib securely.
+## Why use it
 
-Firstly, the data that has to be made searchable in your application has to be sent from Catalyst Data Store table to the Algolia's servers. For this, you can invoke the **/bulkIndex** endpoint configured in the **algolia_search_integration** function **([Advanced I/O](https://docs.catalyst.zoho.com/en/serverless/help/functions/advanced-io/)).** The Data Store table name is passed in the request payload while invoking this endpoint. Then, the table metadata is inserted as an entry into the pre-configured cache segment( **Algolia**).
+- **Search your users will like** - Algolia ranks results by relevance and forgives typos.
+- **Nothing to host** - Algolia runs the search; your app just asks.
+- **Always current** - changes reach the index on their own.
+- **Safe to repeat** - copying a table again updates what is already in the index instead of creating duplicates.
 
-An Event Listener rule is configured such that whenever a data insertion event takes place in the cache segment , the corresponding event function **algolia_search_bulk_index_handler** is invoked. This function first converts the table data to JSON records to make it understandable by Algolia. These JSON records are pushed in bulk to Algolia, where it gets stored in an index. An **_Algolia index_** is a placeholder location hosted on its servers to store the data sent from any third-party application. The index is well-optimized for relevant search and discovery operations. For creating an Algolia index for your project, you can refer to [this](https://www.algolia.com/doc/api-client/methods/indexing/#creating-indices) page. You must make sure to configure the Algolia index with the same name as that of your Catalyst Data Store table.
+## Before you start
 
-The **algolia_search_record_handler([Event](https://docs.catalyst.zoho.com/en/serverless/help/functions/event-functions/))** function handles the logic to maintain a sync between the data in the Data Store and the copy of data stored in the Algolia servers. Whenever you perform an add, delete, or modify operation in the Data Store, this event function is invoked automatically to update the changes in the copy of the data in Algolia servers. You will need to configure an event rule in the Catalyst Event Listener by specifying the required Datastore table and this event function as target to achieve a real time sync between your table and Algolia index.
+You need:
 
-Once you have pushed your application's data to Algolia, you are all set to perform searches in your application. When the user needs to perform a search operation in your Catalyst application, you can invoke the **/search** endpoint configured in the **algolia_search_integration** function. You need to pass the Catalyst table name and the search query in the request payload while triggering this endpoint. Algolia handles the search entirely from its end and returns the search response back to your Catalyst application.
+- A **Catalyst project** with the data you want to search in the Data Store.
+- An **Algolia** account.
+- This **CodeLib installed** in your project. You can find the installation guide in your Catalyst console: open the **Catalyst CodeLibs** section at the bottom of the console and click the **Algolia Search Integration** tile.
 
-**Note:**
+## Set it up
 
-- Algolia performs search only with the copy of the data that is sent to its servers, and not on your application's original data source.
-- The Catalyst resources pre-configured as a part of the CodeLib are not subject to HIPPA complaints. If you are working with ePHI and other sensitive user data, we strongly recommend you to make use of [Catalyst&#39;s HIPAA compliance](https://catalyst.zoho.com/help/hipaa-compliance.html) support.
+### Step 1 - Get your Algolia keys
 
-In cases when you need to send only a single row and not the entire table data to Algolia, you can execute the **/row** endpoint configured in the **algolia_search_integration** function. You will need to pass the specific row ID and table name as parameters in the request payload while invoking the endpoint. This will send the row data to Algolia and also perform indexing of that data.
+From your Algolia dashboard, note your [Application ID](https://support.algolia.com/hc/en-us/articles/11040113398673-Where-can-I-find-my-application-ID-and-the-index-name-) and your [Admin API key](https://www.algolia.com/account/api-keys).
 
-**Note:** You can get more detailed information on the steps to install and configure the Algolia Search Integration CodeLib from the **_Catalyst CodeLib_** section in your Catalyst console.
+### Step 2 - Fill in the settings
 
-**Resources Involved:**
+In your project folder, fill in these [environment variables](https://docs.catalyst.zoho.com/en/serverless/help/functions/implementation/#environmental-variables) under `env_variables` in `functions/<function>/catalyst-config.json` of the functions listed below, then deploy the functions again with `catalyst deploy --only functions`. If one is missing, the function stops and names it in the logs.
 
-The following Catalyst resources are auto-configured and used as a part of the Algolia Search Integration CodeLib.
+| Setting | What to enter | Functions |
+| --- | --- | --- |
+| `ALGOLIA_APP_ID` | Your Algolia Application ID | All three |
+| `ALGOLIA_API_KEY` | Your Algolia Admin API key | All three |
+| `CODELIB_SECRET_KEY` | A password of your choice, needed to call the CodeLib | `algolia_search_integration` only |
 
-**1. [Catalyst Cloud Scale Data Store](https://docs.catalyst.zoho.com/en/cloud-scale/help/data-store/introduction/)** : Catalyst Data Store table stores the application data which is to be sent to Algolia, to make it searchable. You can perform search in Algolia by passing the name of that table and the search query in the request payload while invoking the endpoints configured **algolia_search_integration** function.
+### Step 3 - Turn on automatic updates
 
-**2. [Catalyst Serverless Functions](https://docs.catalyst.zoho.com/en/serverless/help/functions/introduction/) :** The **algolia_search_integration([Advanced I/O function](https://docs.catalyst.zoho.com/en/serverless/help/functions/advanced-io/))** handles the logic to be executed to while the user performs a search operation **(/search)** in the Catalyst application. Based on the search query entered, Algolia performs the search with the copy of your application's data and returns the response back to your application. It also contains the definitions of two other routes **/bulkIndex** and **/row** that can be used to index bulk data or a single data row respectively.
+In the Catalyst console, open **Signals** (click **Start Exploring** the first time) and:
 
-The **algolia_search_bulk_index_handler([Event function](https://docs.catalyst.zoho.com/en/serverless/help/functions/event-functions/))** is automatically triggered whenever an entry is made in the cache segment (**Algolia**). This function contains the logic to convert the table data to JSON records and push them to Algolia.
+1. Add a Catalyst publisher for the **Data Store**, with **Event Ordering** enabled.
+2. Create a rule with the **row_inserted**, **row_updated** and **row_deleted** events of the tables you want to search.
+3. Choose the **algolia_search_record_handler** function as the target.
 
-The **algolia_search_record_handler([Event function](https://docs.catalyst.zoho.com/en/serverless/help/functions/event-functions/))** can be configured to execute whenever there is an addition, deletion or updation operation taking place in the Catalyst Data Store. This function handles the logic to maintain a sync between the data in the Data Store and the copy of data stored in the Algolia servers.
+### Step 4 - Copy your tables
 
-**3. [Catalyst Cloud Scale Event Listener](https://docs.catalyst.zoho.com/en/cloud-scale/help/event-listeners/introduction/) :** We will be configuring two rules in the Catalyst Event Listener. Whenever an entry is being made in the cache segment (**Algolia**) one of the pre-configured event rules triggers the **algolia_search_bulk_index_handler** function automatically. You should configure another rule manually to check for any data updates being made in the Data Store table, which in turn invokes the **algolia_search_record_handler** function.
+Copy each table once, as shown below. Automatic updates keep it current from then on.
 
-**4. [Catalyst Cloud Scale Cache](https://docs.catalyst.zoho.com/en/cloud-scale/help/cache/introduction/) :** The cache segment(**Algolia**) is used to store the Data Store table metadata for frequent access, and is configured with an event to invoke the corresponding event function.
+## Use it
+
+All requests go to `https://<your-project-domain>/server/algolia_search_integration` and need your `CODELIB_SECRET_KEY` in the `catalyst-codelib-secret-key` header.
+
+### Copy a whole table
+
+```bash
+curl -X POST "https://<your-project-domain>/server/algolia_search_integration/bulkIndex" \
+  -H "catalyst-codelib-secret-key: <your secret key>" \
+  -H "Content-Type: application/json" \
+  -d '{ "tableName": "Products" }'
+```
+
+| Field | What to send |
+| --- | --- |
+| `tableName` | The Data Store table name: letters, digits and underscores |
+
+Returns `200` once the copy has started. The copy runs in the background. Follow it in the Catalyst [application logs](https://docs.catalyst.zoho.com/en/devops/help/logs/application-logs/).
+
+### Search
+
+```bash
+curl "https://<your-project-domain>/server/algolia_search_integration/search?tableName=Products&query=blue%20shoes" \
+  -H "catalyst-codelib-secret-key: <your secret key>"
+```
+
+| Field (in the URL) | What to send |
+| --- | --- |
+| `tableName` | The Data Store table name |
+| `query` | What the user typed; it cannot be empty |
+
+Returns `200` with Algolia's search result in `data`, the matching rows under `hits`.
+
+### Fix a single row
+
+If one row is missing or out of date in the search results, send it again:
+
+```bash
+curl -X POST "https://<your-project-domain>/server/algolia_search_integration/row" \
+  -H "catalyst-codelib-secret-key: <your secret key>" \
+  -H "Content-Type: application/json" \
+  -d '{ "tableName": "Products", "ROWID": "3215000000123456" }'
+```
+
+| Field | What to send |
+| --- | --- |
+| `tableName` | The Data Store table name |
+| `ROWID` | The row's ROWID in quotes, for example `"3215000000123456"`. Sent without quotes, large IDs can change and point to the wrong row |
+
+Returns `200` when the row is indexed again.
+
+### What you get back
+
+| Status | When |
+| --- | --- |
+| `200` | Done (`/search`, `/row`) or started (`/bulkIndex`) |
+| `400` | A field is missing or invalid, the row is not in the Data Store, or the table is already being copied |
+| `401` | The secret key header is missing or wrong |
+| `404` | The table has not been copied to Algolia yet (`/search`), or the URL does not exist |
+| `500` | Anything else; the details are in the application logs |
+
+## Note
+
+- **Index names match table names.** Each Data Store table goes to the Algolia index with exactly the same name. Algolia creates the index on the first copy.
+- **Search runs on Algolia's copy** of your data, not on the Data Store itself. That is why the automatic updates matter.
+- **One copy of a table at a time.** A second copy of the same table is refused until the first one finishes.
+- **Copying several tables at once:** the CodeLib's job pool **AlgoliaBulkIndex** has 256 MB, so it copies one table at a time and queues the rest. Give it more memory in **Job Scheduling** to copy several tables at once.
+- **Very large tables:** a copy runs as a single job, and Catalyst stops jobs after 15 minutes, so a very large table may not be fully copied in one go. Check the logs after the first copy of a big table.
+- **Sensitive data:** the Catalyst resources of this CodeLib are not subject to HIPAA compliance. If you work with ePHI or other sensitive user data, use [Catalyst's HIPAA compliance](https://docs.catalyst.zoho.com/en/getting-started/hipaa-compliance/) support.
+
+---
+
+## Under the hood
+
+### What the CodeLib installs
+
+| Resource | Created by | Purpose |
+| --- | --- | --- |
+| [Advanced I/O function](https://docs.catalyst.zoho.com/en/serverless/help/functions/advanced-io/) `algolia_search_integration` | CodeLib install | `/search`, `/row` and `/bulkIndex` |
+| [Job function](https://docs.catalyst.zoho.com/en/serverless/help/functions/job-functions/) `algolia_search_bulk_index_handler` | CodeLib install | Copies a table into Algolia |
+| [Event function](https://docs.catalyst.zoho.com/en/serverless/help/functions/event-functions/) `algolia_search_record_handler` | CodeLib install | Applies each Signals delivery of row changes to Algolia |
+| [Job Scheduling](https://docs.catalyst.zoho.com/en/job-scheduling/help/jobpool/introduction/) job pool `AlgoliaBulkIndex` | CodeLib install | Runs the copy jobs, one at a time at 256 MB |
+| [Cache](https://docs.catalyst.zoho.com/en/cloud-scale/help/cache/introduction/) segment `Algolia` | CodeLib install | Marks the tables being copied, so a table is never copied twice at once |
+| [Signals](https://docs.catalyst.zoho.com/en/signals/) rule | You (step 3) | Sends Data Store row events to the event function |
+
+### How a copy runs
+
+1. `/bulkIndex` checks that the table is not already being copied and submits a job to the **AlgoliaBulkIndex** pool.
+2. The job marks the table as being copied (cache key `Algolia_<tableName>`, expires after 1 hour), reads the table 300 rows at a time in ROWID order and saves the rows to Algolia with the ROWID as the `objectID`, so existing records are updated instead of duplicated.
+3. When the table is done, the job removes the mark.
+
+### How automatic updates run
+
+Signals sends row changes in batches. For each batch, the event function makes one Algolia batch call: rows that were inserted or updated are saved, and rows that were deleted are removed.

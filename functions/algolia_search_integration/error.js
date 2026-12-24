@@ -1,11 +1,13 @@
 class AppError extends Error {
-  statusCode = 500
-
+  /**
+   * @param {number} statusCode
+   * @param {string} message
+   */
   constructor (statusCode, message) {
-    super()
+    super(message)
 
     this.statusCode = statusCode
-    this.message = message
   }
 }
+
 module.exports = AppError

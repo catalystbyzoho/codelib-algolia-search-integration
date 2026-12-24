@@ -12,7 +12,7 @@ jobs:
       - name: Use Node.js
         uses: actions/setup-node@v2
         with:
-          node-version: '16'
+          node-version: '24'
       - name: Creating 'Release' Directory
         run: mkdir -p release/functions
       - name: Installing Packages for 'Algolia Search Bulk Index Handler' & Creating the Zip
